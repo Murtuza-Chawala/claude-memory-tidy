@@ -13,16 +13,26 @@ judgement is needed for the LIVE index (what deserves always-loaded budget) -- n
 Pointers land in MEMORY-archive.md, which is NOT auto-loaded, so coverage costs 0 live budget.
 
 Line format matches the index contract: `- [Title](file.md) — hook`, whole line <= 150 chars.
+The hook and then the title are cut to fit; the file name never is, because a cut name is a dead
+link and the note would be "covered" again on every later run.
+
+Covered means that a real link names the file (memory_common.link_targets), not that the name
+occurs somewhere in the text: a pointer to old-deploy.md says nothing about deploy.md.
 
 Usage:  python3 memory_orphan_cover.py [--dry-run] [--index <MEMORY.md>]
         (no --index = every index this node owns, per memory_scope.py)
+        An unknown flag is refused before anything is written: `--dryrun` must not run for real.
 Exit:   0 covered / 0 nothing to do, 1 on error.
 """
 import io, os, re, sys, subprocess, datetime
 
+from memory_common import covered_notes, link_targets
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 MAX_LINE = 150
 GENERATED = {"memory-focus-hints.md"}
+ARCHIVE_HEAD = ("# Memory Archive (DONE / superseded — moved out of the live index, "
+                "never deleted)\n")
 
 
 def owned_indexes():
@@ -75,13 +85,43 @@ def hook_for(path):
     return title, hook
 
 
+def is_utf8(path):
+    """read() replaces bad bytes, and a replaced byte copied into an append-only file stays."""
+    try:
+        with io.open(path, encoding="utf-8") as f:
+            f.read()
+        return True
+    except UnicodeDecodeError:
+        return False
+
+
+def link_name(fname):
+    """The file name as a link target. A name that would not survive as a link (an odd bracket, a
+    literal %20) is percent-encoded, or the note would be covered again on every run."""
+    if link_targets("[](%s)" % fname) == {fname}:
+        return fname
+    return "".join("%%%02X" % ord(c) if c in '%#()<>" ' else c for c in fname)
+
+
+def link_only(title, target):
+    """A pointer without a hook. The title gives way; the target is kept whole even over the cap,
+    because a long working link beats a short dead one."""
+    room = MAX_LINE - len("- [](%s)" % target)
+    if len(title) > room:
+        title = title[:room - 1].rstrip() + "…" if room >= 2 else ""
+    return "- [%s](%s)" % (title, target)
+
+
 def pointer_line(path):
     fname = os.path.basename(path)
+    target = link_name(fname)
+    if not is_utf8(path):
+        return link_only(fname[:-3] + " (note is not UTF-8, no hook)", target)
     title, hook = hook_for(path)
-    prefix = "- [%s](%s) — " % (title, fname)
+    prefix = "- [%s](%s) — " % (title, target)
     room = MAX_LINE - len(prefix)
     if room < 12:                      # pathological slug: keep the pointer, drop the hook
-        return ("- [%s](%s)" % (title, fname))[:MAX_LINE]
+        return link_only(title, target)
     if len(hook) > room:
         hook = hook[:room - 1].rstrip() + "…"
     return prefix + hook
@@ -89,17 +129,11 @@ def pointer_line(path):
 
 def orphans_of(index_path):
     mem_dir = os.path.dirname(index_path)
-    idx = read(index_path)
-    arch_p = os.path.join(mem_dir, "MEMORY-archive.md")
-    arch = read(arch_p) if os.path.exists(arch_p) else ""
-    hubs = ""
-    for f in os.listdir(mem_dir):
-        if f.startswith("hub-") and f.endswith(".md") and ".sync-conflict-" not in f:
-            hubs += read(os.path.join(mem_dir, f))
+    covered = covered_notes(mem_dir)
     return sorted(f for f in os.listdir(mem_dir)
                   if f.endswith(".md") and not f.startswith("MEMORY")
                   and ".sync-conflict-" not in f and f not in GENERATED
-                  and f not in idx and f not in arch and f not in hubs)
+                  and f not in covered)
 
 
 def cover(index_path, dry):
@@ -126,8 +160,7 @@ def cover(index_path, dry):
              "pointing at it — nothing deleted, it just became findable)\n" % today) \
         + "\n".join(lines) + "\n"
     if not os.path.exists(arch_p):
-        block = ("# Memory Archive (DONE / superseded — moved out of the live index, "
-                 "never deleted)\n" + block)
+        block = ARCHIVE_HEAD + block
     with io.open(arch_p, "a", encoding="utf-8", newline="\n") as f:
         f.write(block)
     return len(orph)
@@ -140,8 +173,13 @@ def main():
         print(__doc__.strip())
         return 0
     dry = "--dry-run" in sys.argv
-    if "--index" in sys.argv:
-        targets = [sys.argv[sys.argv.index("--index") + 1]]
+    args = [a for a in sys.argv[1:] if a != "--dry-run"]
+    if args and (args[0] != "--index" or len(args) != 2):
+        print("RED: cannot parse %s. Known: --dry-run, --index <MEMORY.md>, --help. "
+              "Nothing was written." % " ".join(args), file=sys.stderr)
+        return 1
+    if args:
+        targets = [os.path.abspath(args[1])]
     else:
         targets = owned_indexes()
     if not targets:

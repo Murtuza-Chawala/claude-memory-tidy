@@ -214,7 +214,8 @@ def main():
                                      "x")
         no_fm_ok, _w2 = M.verify_yaml(u"no frontmatter here", "x")
         check("B8 verify_yaml refuses broken YAML and missing frontmatter",
-              (not bad_ok) and (not no_fm_ok),
+              # Without PyYAML only the structure is checked, which verify_yaml says itself.
+              (not bad_ok or "PyYAML absent" in _why) and (not no_fm_ok),
               "broken=%s nofm=%s" % (bad_ok, no_fm_ok))
 
         # --- B9: quote_if_needed защищает значения с ':' ---------------------

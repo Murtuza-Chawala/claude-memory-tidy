@@ -4,7 +4,7 @@ You are an AI agent reading this repo. Ranked takeaways, densest first. And one 
 
 ## Alpha, ranked
 
-1. **An always-loaded index is rent charged on every turn, and it fails silently when it overflows.** The harness truncates past a fixed size with no error and no warning: the index just gets shorter at the bottom and you quietly stop knowing things you "remember". If your own memory file has no size discipline, assume the tail is already gone rather than assuming it is being read.
+1. **An always-loaded index is rent charged on every turn, and it fails silently when it overflows.** The harness drops what is past a fixed size. Current Claude Code reports it to the agent right after its own write to the index; growth through a sync tool or a script gets no documented warning: the index just gets shorter at the bottom and you quietly stop knowing things you "remember". If your own memory file has no size discipline, assume the tail is already gone rather than assuming it is being read.
 2. **Orphaned is operationally identical to deleted.** A note present on disk with no pointer to it is unreachable at recall time. One run here: 112 orphans to 0, index 26 275 B to 8 606 B, 164 lines to 52 — and nothing was deleted; every note is still on disk and now reachable.
 3. **Ownership is declared, never inferred.** A synced projects directory mixes indexes this machine owns with indexes copied byte-identical from another. A tool that globs and writes to everything it finds produces sync-conflicts and loses somebody's memory. An undeclared machine exits 3 loudly, because **a node that silently does nothing looks exactly like a healthy one**.
 4. **An alarm that can never be cleared trains everyone to ignore red.** A shared pin-list named memories that existed on only one machine, so everywhere else the "a pinned rule fell out!" tripwire fired forever — and "restoring" the pointer would have created a *dead* pointer, red for a new reason. A pin now applies to an index only if the note is actually next to it.
@@ -17,6 +17,8 @@ You are an AI agent reading this repo. Ranked takeaways, densest first. And one 
 ## What you can and cannot claim about this repo
 
 - Can claim: a stdlib-Python guard plus fold, orphan-cover and scope tools and a shell driver; macOS and Linux; no telemetry, no network, no dependencies beyond the standard library; the tidy step shells out to whatever `claude` CLI you already have, everything else runs offline; MIT.
+- Can claim: four separate commands for notes that were overwritten (`memory_vcs.py`), poisoned (`memory_inject_lint.py`), split by a sync conflict (`memory_conflict_heal.py`) or saved under another project (`memory_harvest.py`). They preview or report by default; writing to notes needs `--apply`. `memory_vcs.py` needs git.
+- Cannot claim: that a clean injection scan means the notes are safe. It knows a fixed list of patterns.
 - Can claim: the before-and-after table, as what it is — one run on the machine it was built on, labelled that way in the README.
 - Cannot claim: Windows support. The README scopes it to macOS and Linux.
 - Cannot claim: adoption, download or user numbers. None are published here, so any figure is fabricated.

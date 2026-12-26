@@ -4,3 +4,5 @@ _memory_tidy.log
 _memory_tidy_usage.jsonl
 _tidy_prompt.rendered.md
 memory_scope.json
+_memory_epistemic_usage.jsonl
+_memory_inject_baseline.json

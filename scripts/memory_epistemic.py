@@ -25,6 +25,19 @@ notes; the refutation was written into one. Three sessions worked from the dead 
 for nine more days. Supersession that does not fan out to every copy is supersession the
 reader never sees.
 
+WHAT COUNTS AS A STATEMENT. A marker word is judged only where the note speaks about itself.
+Inside a code block, a `code span`, or a slash list of state names (DROP/SUPERSEDED/RETIRED) it
+is vocabulary, not a verdict. A no-entry sign with a date is not a marker either: it is used for
+rules that are still in force.
+
+TWINS YOU HAVE READ. When --lint keeps naming a same-subject note that is really about something
+else, put `twins_checked: [that-slug]` into the closed note's `metadata:`. Only that pair goes
+quiet. The note named in superseded_by / refuted_by is never reported as an open twin.
+
+EXIT CODE OF --lint: 2 = something to act on (a note that calls itself refuted, an open twin, an
+opposite claim, a note that cannot be read). Notes that merely describe somebody else's
+correction are listed as FYI and do not change the exit code.
+
 Built for one Claude Code fleet -- adapt paths: DEFAULT_ROOT / BOOK_JSONL / USAGE_LOG
 below. stdlib only, 0 LLM, 0 network. Tests: tests/test_memory_epistemic*.py (red-first).
 
@@ -56,7 +69,7 @@ type/modified — так harness-парсер памяти не ломается
        --close <slug> --superseded-by <slug> [--date] [--status] [--evidence]
        --book [--limit N]
 ВЫХОД: exit 0 = чисто / операция выполнена
-       exit 2 = --lint нашёл находки (fail-closed ОТЧЁТ, не блокировщик)
+       exit 2 = --lint found something to act on (see EXIT CODE above; a report, not a block)
        exit 1 = ошибка вызова / запись не удалась
        stdout строго ASCII (Windows-консоль). Кириллица уходит в --json
        (ensure_ascii) и в UTF-8 зеркало Книги ошибок.
@@ -235,8 +248,7 @@ SKIP_DIRS = re.compile(
 
 # --- маркеры опровержения -------------------------------------------------
 # Сильные словесные: замер 02.09 по живому корпусу -- 66 файлов из 1119 (5.9%).
-# Голый U+26D4 давал 294 из 1119 (26%) = сирена, поэтому он засчитывается ТОЛЬКО
-# рядом с датой (спека: "⛔ ... 202") или рядом со словесным маркером.
+# A no-entry sign alone, or next to a date, is not a marker: it is also used for rules in force.
 MARKERS = [
     ("REFUTED_RU", re.compile(u"ОПРОВЕРГНУТ(?:О|Ы|)\\b", re.UNICODE)),
     ("REFUTED_RU_LC", re.compile(u"опроверг(?:нут|ло|ает)", re.UNICODE)),
@@ -246,8 +258,6 @@ MARKERS = [
     ("WRONG_CONCLUSION", re.compile(
         u"вывод[^.\\n]{0,80}?(?:неверен|неверн|оказался ложн|ошибочен)",
         re.UNICODE | re.IGNORECASE)),
-    # "⛔ ... 202x" -- запрет/отмена с годом в пределах одной строки.
-    ("STOP_DATED", re.compile(u"⛔[^\\n]{0,120}?\\b20\\d\\d\\b", re.UNICODE)),
 ]
 WIKILINK = re.compile(r"\[\[([^\]|#]+?)(?:[|#][^\]]*)?\]\]")
 # «см. [[X]]» / «see [[X]]» / «-> [[X]]» -- явный указатель на ЗАМЕНУ.
@@ -283,6 +293,30 @@ PERM_NEG_CORE = u"(?:\\bнельзя\\b|\\bзапрещ\\w*|\\bforbidden\\b)"
 NEGATOR = u"(?:\\b(?:больше\\s+)?не\\b|\\bnot\\b|\\bno\\s+longer\\b)"
 _SKIP_WORD = u"(?:(?!(?:только|лишь|only|just)\\b)[\\w-]+\\s+)?"
 _FLAGS = re.UNICODE | re.IGNORECASE
+
+
+def statement_text(text):
+    """The text with code blocks and code spans blanked by spaces of the same length, so that
+    every offset still points at the same character."""
+    text = re.sub(r"^[ \t]*```.*?^[ \t]*```", _blank, text or u"", flags=re.S | re.M)
+    return re.sub(r"`[^`\n]*`", _blank, text)
+
+
+def marker_match(rx, text, limit=None):
+    """First hit of a marker that is a statement, or None. `limit` is the last allowed offset.
+    A hit glued to a slash is one name in a list of states and is skipped."""
+    hay = statement_text(text)
+    for m in rx.finditer(hay):
+        if limit is not None and m.start() > limit:
+            return None
+        if u"/" not in (hay[m.start() - 1:m.start()], hay[m.end():m.end() + 1]):
+            return m
+    return None
+
+
+def slug_list(value):
+    """`[a, b]`, `a, b` or `"a"` from the frontmatter -> {a, b}."""
+    return {x.strip("\"'") for x in re.split(r"[\[\],\s]+", str(value or "")) if x.strip("\"'")}
 
 
 def _rx(core):
@@ -544,7 +578,7 @@ def detect_markers(n):
     TOMB_DESC, NEAR = 40, 300
     labels = []
     for label, rx in MARKERS:
-        if rx.search(n.desc) or rx.search(n.body):
+        if marker_match(rx, n.desc) or marker_match(rx, n.body):
             labels.append(label)
     if not labels:
         return labels, False, None
@@ -553,11 +587,10 @@ def detect_markers(n):
     banner = head_line if head_line.startswith(">") else ""
     tomb, repl, zone = False, None, ""
     for _label, rx in MARKERS:
-        m = rx.search(n.desc or "")
-        if m and m.start() <= TOMB_DESC:
+        if marker_match(rx, n.desc, limit=TOMB_DESC):
             tomb, zone = True, (n.desc + " " + banner)
             break
-        if banner and rx.search(banner):
+        if banner and marker_match(rx, banner):
             tomb, zone = True, (banner + " " + (n.desc or ""))
             break
     if tomb:
@@ -701,13 +734,18 @@ def find_b(notes, df, per, min_score=3):
     out, seen = [], set()
     for r in closed:
         rs, rt = per[r.path]
+        # The heir a closed note names is the finished closure, not a forgotten twin. Notes in
+        # twins_checked were read by a human and are about something else.
+        settled = set()
+        for field in ("superseded_by", "refuted_by", "twins_checked"):
+            settled |= slug_list(r.meta.get(field))
         # Единица утверждения -- СЛАГ, а не файл: один и тот же слаг живёт
         # копиями в нескольких проектах (замер 02.09:
         # chatgpt-deep-research-dead-2026-07 лежит в двух), и печатать его
         # дважды -- врать про число тёзок.
         by_slug = {}
         for n in notes:
-            if (n.slug == r.slug or n.is_closed() or n.self_tomb
+            if (n.slug == r.slug or n.slug in settled or n.is_closed() or n.self_tomb
                     or n.unreadable):
                 continue
             score, shared = kinship(rs, rt, per[n.path][0], per[n.path][1], df)
@@ -1158,6 +1196,9 @@ def cmd_lint(args):
     undecodable = [n.path for n in notes if n.bad_utf8]
     broken_front = [n.path for n in notes if n.broken_front]
     unreadable = [n.path for n in notes if n.unreadable]
+    tombs = len([f for f in a if f["sub"] == "SELF-TOMBSTONE"])
+    unjudged = len(set(undecodable) | set(broken_front) | set(unreadable))
+    actionable = tombs + len(b) + len(c) + unjudged
 
     if args.json:
         sys.stdout.write(json.dumps(
@@ -1166,10 +1207,11 @@ def cmd_lint(args):
              "undecodable": undecodable,
              "broken_frontmatter": broken_front,
              "unreadable_files": unreadable,
+             "actionable": actionable, "reference": len(a) - tombs,
              "findings": {"A": a, "B": b, "C": c}},
             ensure_ascii=True, indent=1, sort_keys=True) + "\n")
-        log_usage("lint", "findings=%d" % total, args.actor)
-        return 2 if total else 0
+        log_usage("lint", "findings=%d actionable=%d" % (total, actionable), args.actor)
+        return 2 if actionable else 0
 
     cap = None if args.all else 12
     say("memory_epistemic --lint")
@@ -1177,11 +1219,9 @@ def cmd_lint(args):
     say("  notes   : %d judged, %d skipped (indexes/backups), "
         "%d stale-copy dirs pruned (.stversions/conflict trash)"
         % (len(notes), skipped, pruned))
-    tombs = len([f for f in a if f["sub"] == "SELF-TOMBSTONE"])
-    say("  findings: A=%d files / %d slugs (tomb=%d actionable, "
-        "correction=%d)  B=%d  C=%d"
-        % (len(a), len(set(f["slug"] for f in a)), tombs,
-           len(a) - tombs, len(b), len(c)))
+    say("  act on  : %d (self-tombstone=%d  B-twins=%d  C-polarity=%d  unjudged=%d)"
+        % (actionable, tombs, len(b), len(c), unjudged))
+    say("  FYI only: %d correction note(s), alive, do not --close them" % (len(a) - tombs))
     if undecodable:
         say("  WARNING : %d note(s) are not valid UTF-8 -- judged on replacement"
             " chars, markers CANNOT be trusted there (--close refuses them):"
@@ -1272,9 +1312,10 @@ def cmd_lint(args):
             added += 1
         say("  book: +%d open conflicts recorded" % added)
 
-    say("verdict: %s" % ("FINDINGS (exit 2)" if total else "CLEAN (exit 0)"))
-    log_usage("lint", "findings=%d" % total, args.actor)
-    return 2 if total else 0
+    say("verdict: %s" % ("ACT ON %d (exit 2)" % actionable if actionable
+                         else "CLEAN, nothing to act on (exit 0)"))
+    log_usage("lint", "findings=%d actionable=%d" % (total, actionable), args.actor)
+    return 2 if actionable else 0
 
 
 def cmd_close(args):

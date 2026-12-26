@@ -5,25 +5,27 @@
 Deterministic, no LLM, no network. Checks every index this machine OWNS (see memory_scope.py):
 
   budget      bytes / lines / per-entry length
-  orphans     a note on disk that nothing points at -- present but unreachable
+  orphans     a note on disk that nothing links to -- present but unreachable
   dead        a pointer to a file that no longer exists
   duplicates  the same slug listed live twice
-  conflicts   *.sync-conflict-* in the memory dir = two machines writing one file
+  conflicts   *.sync-conflict-* in the memory dir = two machines writing one file; notes whose
+              only pointer sits in a conflict copy are named (memory_conflict_heal.py merges them)
 
-Coverage counts a pointer in MEMORY.md, MEMORY-archive.md, or any hub-*.md.
+Coverage counts a link in MEMORY.md, MEMORY-archive.md, or any hub-*.md (memory_common.py).
 
 Exit: 0 GREEN / 1 RED / 2 soft (approaching budget; --soft only) / 3 setup broken.
 Usage: memory_guard.py [--soft] [--quiet]
   --soft   pre-emptive trigger for a tidy routine: act before the hard cap
   --quiet  stay silent when healthy (for session-start hooks)
 """
-import io, os, re, sys, subprocess
+import io, os, sys, subprocess
+
+from memory_common import LINK_RE, covered_notes, link_targets
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MAX_BYTES, MAX_LINES, MAX_ENTRY = 20000, 135, 150
 SOFT_BYTES, SOFT_LINES = 15000, 110
 GENERATED = {"memory-focus-hints.md"}      # written by tooling, not a memory
-SLUG_RE = re.compile(r"\]\(([a-z0-9._-]+\.md)\)")
 
 
 def owned_indexes():
@@ -39,6 +41,12 @@ def read(p):
         return f.read()
 
 
+def first_link(line):
+    """The note an index line is about: its first link. Later links on the line are mentions."""
+    m = LINK_RE.search(line)
+    return next(iter(link_targets(m.group(0))), None) if m else None
+
+
 def check_one(index_path, soft, quiet):
     mem_dir = os.path.dirname(index_path)
     label = os.path.basename(os.path.dirname(mem_dir))
@@ -47,19 +55,18 @@ def check_one(index_path, soft, quiet):
     nbytes, nlines = os.path.getsize(index_path), len(lines)
     over = [l for l in lines if len(l) > MAX_ENTRY]
 
-    arch_p = os.path.join(mem_dir, "MEMORY-archive.md")
-    arch = read(arch_p) if os.path.exists(arch_p) else ""
-    hubs = "".join(read(os.path.join(mem_dir, f)) for f in os.listdir(mem_dir)
-                   if f.startswith("hub-") and f.endswith(".md") and ".sync-conflict-" not in f)
-
+    covered = covered_notes(mem_dir)
     conflicts = [f for f in os.listdir(mem_dir) if ".sync-conflict-" in f]
     orphans = [f for f in os.listdir(mem_dir)
                if f.endswith(".md") and not f.startswith("MEMORY")
                and ".sync-conflict-" not in f and f not in GENERATED
-               and f not in idx and f not in arch and f not in hubs]
-    refs = set(SLUG_RE.findall(idx)) | set(SLUG_RE.findall(arch)) | set(SLUG_RE.findall(hubs))
-    dead = sorted(s for s in refs if not os.path.exists(os.path.join(mem_dir, s)))
-    live = [SLUG_RE.search(l).group(1) for l in lines if SLUG_RE.search(l)]
+               and f not in covered]
+    dead = sorted(s for s in covered if not os.path.exists(os.path.join(mem_dir, s)))
+    # Pointers that survive only in a conflict copy of an index: that copy is the last place
+    # still naming the note, so deleting it "to get rid of the warning" would lose it.
+    only_in_copy = sorted({s for f in conflicts if f.startswith(("MEMORY", "hub-"))
+                           for s in link_targets(read(os.path.join(mem_dir, f)))} - covered)
+    live = [first_link(l) for l in lines if first_link(l)]
     dups = sorted({s for s in live if live.count(s) > 1})
 
     problems = []
@@ -67,6 +74,9 @@ def check_one(index_path, soft, quiet):
     if nlines > MAX_LINES:  problems.append("lines %d > %d" % (nlines, MAX_LINES))
     if over:      problems.append("%d entries over %d chars" % (len(over), MAX_ENTRY))
     if conflicts: problems.append("%d sync-conflict file(s): %s" % (len(conflicts), ", ".join(conflicts[:3])))
+    if only_in_copy:
+        problems.append("%d note(s) named only in a conflict copy, merge before deleting it: %s"
+                        % (len(only_in_copy), ", ".join(only_in_copy[:5])))
     if orphans:   problems.append("%d orphaned note(s) with no pointer: %s" % (len(orphans), ", ".join(orphans[:5])))
     if dead:      problems.append("%d dead pointer(s): %s" % (len(dead), ", ".join(dead[:5])))
     if dups:      problems.append("%d duplicate live line(s): %s" % (len(dups), ", ".join(dups[:5])))

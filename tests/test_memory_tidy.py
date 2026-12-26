@@ -32,7 +32,8 @@ def fixture(tmp, machine="test-machine", owns="*", never=None):
     """Build scripts/ + projects/ under tmp and return the scripts dir."""
     scripts = os.path.join(tmp, "scripts")
     os.makedirs(scripts)
-    for f in ("memory_scope.py", "memory_guard.py", "memory_orphan_cover.py", "memory_fold.py"):
+    for f in ("memory_common.py", "memory_scope.py", "memory_guard.py", "memory_orphan_cover.py",
+              "memory_fold.py"):
         shutil.copy(os.path.join(SRC, f), scripts)
     conf = {"never": never or [], "never_glob": ["*-worktrees-*"],
             "nodes": {machine: {"owns": owns}}}
