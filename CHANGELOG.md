@@ -18,6 +18,8 @@
   count any more, so the guard may report orphans it used to miss.
 
 ### Fixed
+- `memory_vcs.py snapshot --all` and `memory_harvest.py`: one locked folder or note is named and no longer
+  stops the rest. Exit code 1.
 - Guard and orphan coverer: a pointer to `old-deploy.md` also "covered" `deploy.md`.
 - Guard: dead pointers and duplicates with capital letters in the file name were not seen.
 - Guard: a note whose only pointer sits in a conflict copy is now named before you delete the copy.

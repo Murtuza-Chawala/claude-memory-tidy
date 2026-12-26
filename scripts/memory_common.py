@@ -14,6 +14,7 @@ import contextlib
 import io
 import os
 import re
+import stat
 import subprocess
 import sys
 import tempfile
@@ -38,6 +39,14 @@ class ArgParser(argparse.ArgumentParser):
         """Print usage and the reason, then exit 1."""
         self.print_usage(sys.stderr)
         self.exit(1, "%s: error: %s\n" % (self.prog, message))
+
+
+def is_dir_or_denied(path):
+    """Like os.path.isdir, but raises when access is denied instead of answering "no such folder"."""
+    try:
+        return stat.S_ISDIR(os.stat(path).st_mode)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
 
 
 def utf8_output():

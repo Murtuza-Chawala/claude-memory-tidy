@@ -36,7 +36,7 @@ import sys
 import time
 import unicodedata
 
-from memory_common import (CONFLICT_MARK, HERE, ArgParser, ToolError, append_lines,
+from memory_common import (CONFLICT_MARK, HERE, ArgParser, ToolError, append_lines, is_dir_or_denied,
                            backup_root, covered_notes, utf8_output, write_bytes_atomic)
 from memory_orphan_cover import ARCHIVE_HEAD, GENERATED, pointer_line
 
@@ -114,27 +114,36 @@ def save_ledger(home, ledger):
 
 
 def collect(root, home_name, pattern):
-    """-> (records, skipped projects). Reads only."""
+    """-> (records, skipped projects, unreadable). Reads only.
+
+    What cannot be read is listed in `unreadable` and the rest is still collected."""
     home = os.path.join(root, home_name, "memory")
-    never, records, skipped = never_list(), [], []
+    never, records, skipped, unreadable = never_list(), [], [], []
     for name in sorted(os.listdir(root)):
         mem = os.path.join(root, name, "memory")
-        if name == home_name or not os.path.isdir(mem):
+        if name == home_name or (pattern and not fnmatch.fnmatchcase(name, pattern)):
             continue
-        if pattern and not fnmatch.fnmatchcase(name, pattern):
+        try:
+            if not is_dir_or_denied(mem):
+                continue
+            files = [f for f in sorted(os.listdir(mem)) if is_record(mem, f)]
+            why = skip_reason(name, mem, home, never, bool(pattern)) if files else ""
+        except OSError as err:
+            unreadable.append("%s: %s" % (name, err))
             continue
-        files = [f for f in sorted(os.listdir(mem)) if is_record(mem, f)]
         if not files:
             continue
-        why = skip_reason(name, mem, home, never, bool(pattern))
         if why:
             skipped.append((name, why))
             continue
         for f in files:
             path = os.path.join(mem, f)
-            records.append({"project": name, "file": f, "path": path, "sha256": digest(path),
-                            "empty": os.path.getsize(path) == 0, "dest": f, "status": ""})
-    return records, skipped
+            try:
+                records.append({"project": name, "file": f, "path": path, "sha256": digest(path),
+                                "empty": os.path.getsize(path) == 0, "dest": f, "status": ""})
+            except OSError as err:
+                unreadable.append("%s/%s: %s" % (name, f, err))
+    return records, skipped, unreadable
 
 
 def classify(records, home, ledger, recarry):
@@ -245,10 +254,12 @@ def main(argv=None):
         if args.apply and args.home in never_list():
             raise ToolError('%s is listed under "never" in memory_scope.json' % args.home)
         ledger = load_ledger(home)
-        records, skipped = collect(root, args.home, args.pattern)
+        records, skipped, unreadable = collect(root, args.home, args.pattern)
         classify(records, home, ledger, args.recarry)
         for name, why in skipped:
             print("skip      %s: %s" % (name, why))
+        for line in unreadable:
+            print("FAILED: cannot read %s. Fix access and run again" % line, file=sys.stderr)
         for r in records:
             arrow = "" if r["dest"] == r["file"] else "  -> " + r["dest"]
             print("%-9s %s/%s%s" % (r["status"], r["project"], r["file"], arrow))
@@ -262,7 +273,7 @@ def main(argv=None):
     if args.apply:
         print("%d note(s) brought home, %d parked copy(ies) waiting for you"
               % (len(todo), len(human)))
-        return 2 if human else 0
+        return 1 if unreadable else 2 if human else 0
     print("%d note(s) to bring home, %d of them need your decision%s" % (
         len(todo), len([r for r in todo if r in human]),
         " (nothing written; add --apply)" if todo else ""))
@@ -270,7 +281,7 @@ def main(argv=None):
         print("%d parked copy(ies) waiting: merge into the note, then delete the parked file "
               "and its line in MEMORY-archive.md"
               % len([r for r in records if r["status"] == "PARKED"]))
-    return 2 if todo or human else 0
+    return 1 if unreadable else 2 if todo or human else 0
 
 
 if __name__ == "__main__":

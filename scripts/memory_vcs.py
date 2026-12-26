@@ -26,7 +26,6 @@ Exit: 0 done / 1 failed, with a reason.
 import argparse
 import contextlib
 import difflib
-import glob
 import hashlib
 import os
 import re
@@ -35,7 +34,7 @@ import sys
 import time
 import unicodedata
 
-from memory_common import (CONFLICT_MARK, ArgParser, ToolError, utf8_output,
+from memory_common import (CONFLICT_MARK, ArgParser, ToolError, is_dir_or_denied, utf8_output,
                            write_bytes_atomic)
 
 try:
@@ -88,9 +87,22 @@ def disk_notes(folder):
 def live_folders():
     """Memory folders worth tracking. Claude Code creates many empty ones; those are skipped."""
     root = os.path.expanduser(os.environ.get("MEMORY_PROJECTS_ROOT") or "~/.claude/projects")
-    found = glob.glob(os.path.join(glob.escape(root), "*", "memory"))
-    real = sorted({os.path.realpath(p) for p in found if os.path.isdir(p)})
-    return [d for d in real if disk_notes(d) or has_repo(d)]
+    names_here = sorted(os.listdir(root)) if os.path.isdir(root) else []
+
+    def exists(path):
+        try:
+            return is_dir_or_denied(path)
+        except OSError:
+            return True         # denied, not absent
+    found = [os.path.join(root, n, "memory") for n in names_here if not n.startswith(".")]
+    real = sorted({os.path.realpath(p) for p in found if exists(p)})
+
+    def worth(folder):
+        try:
+            return disk_notes(folder) or has_repo(folder)
+        except OSError:
+            return True         # keep it: the command then reports this folder and does the others
+    return [d for d in real if worth(d)]
 
 
 def note_name(folder, note):

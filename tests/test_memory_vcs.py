@@ -64,6 +64,19 @@ with tempfile.TemporaryDirectory(prefix="mvcs-") as tmp:
     check("--all covers both and skips the empty folder", rc == 0
           and len(out.splitlines()) == 2, out)
 
+    if os.name != "nt" and os.geteuid() != 0:
+        write(mem, "deploy.md", "port 7070\n")
+        shut = os.path.join(projects, "aaa-shut", "memory")
+        write(shut, "x.md", "x\n")
+        write(os.path.join(projects, "bbb-shut", "memory"), "y.md", "y\n")
+        os.chmod(shut, 0)
+        os.chmod(os.path.join(projects, "bbb-shut"), 0)
+        rc, out = run("memory_vcs.py", "snapshot", "--all", **env)
+        os.chmod(shut, 0o755)
+        os.chmod(os.path.join(projects, "bbb-shut"), 0o755)
+        check("--all names a locked folder and still records the others",
+              rc == 1 and "aaa-shut" in out and "bbb-shut" in out and "1 note(s)" in out, out)
+
     rc, out = run("memory_vcs.py", "snapshot", "--all",
                   **dict(env, MEMORY_PROJECTS_ROOT=os.path.join(tmp, "nowhere")))
     check("--all with no folders says that nothing was recorded", rc == 1 and "nothing" in out, out)

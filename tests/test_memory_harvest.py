@@ -85,6 +85,22 @@ with tempfile.TemporaryDirectory(prefix="mharv-") as tmp:
         os.chmod(archive_path, 0o644)
         check("a pointer that could not be written is an error that names the fix",
               rc == 1 and "memory_orphan_cover.py" in out, out)
+    if os.name != "nt" and os.geteuid() != 0:
+        # One locked note and one locked folder: both are named, the readable note still arrives.
+        write(mem("-lock-a"), "shut.md", "locked\n")
+        write(mem("-lock-a"), "open.md", "readable\n")
+        write(mem("-lock-b"), "x.md", "in a locked folder\n")
+        os.chmod(os.path.join(mem("-lock-a"), "shut.md"), 0)
+        write(mem("-lock-c"), "y.md", "the project folder itself is locked\n")
+        os.chmod(mem("-lock-b"), 0)
+        os.chmod(os.path.dirname(mem("-lock-c")), 0)
+        rc, out = harvest("--from=-lock*", "--apply")
+        os.chmod(os.path.join(mem("-lock-a"), "shut.md"), 0o644)
+        os.chmod(mem("-lock-b"), 0o755)
+        os.chmod(os.path.dirname(mem("-lock-c")), 0o755)
+        check("what cannot be read is named and does not stop the rest",
+              rc == 1 and "shut.md" in out and "-lock-b" in out and "-lock-c" in out
+              and os.path.exists(os.path.join(home, "open.md")), out)
     write(home, "_harvested.json", "{broken")
     rc, out = harvest("--apply")
     check("a damaged ledger stops the run", rc == 1 and "_harvested.json" in out, out)

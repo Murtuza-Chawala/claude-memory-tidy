@@ -43,7 +43,8 @@ Projects that look tended by someone (a `hub-*.md`, or a `MEMORY.md` over 4000 b
 under `never` in `memory_scope.json` are skipped with a printed reason. `--from=PATTERN` limits the
 sources and lets a tended project through.
 
-Exit codes: 0 nothing left, 2 something waits for `--apply` or for you, 1 error.
+Exit codes: 0 nothing left, 2 something waits for `--apply` or for you, 1 error. A note or folder that cannot be read is named, the
+rest is still handled, and the exit code is 1.
 
 ## Limits
 
