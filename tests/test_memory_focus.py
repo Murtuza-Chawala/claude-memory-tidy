@@ -80,6 +80,77 @@ with tempfile.TemporaryDirectory(prefix="mfocus-") as tmp:
           and read(mem, "MEMORY.md") == before["MEMORY.md"]
           and read(mem, "MEMORY-archive.md") == before["MEMORY-archive.md"], out)
 
+    # A separate invented project keeps decline checks independent of the existing cases.
+    decline_project = os.path.join(tmp, "projects", "-decline")
+    decline_mem = os.path.join(decline_project, "memory")
+    decline_index = "# Index\n"
+    decline_archive = "# Archive\n- [Example](example.md) — synthetic note\n"
+    write(decline_mem, "MEMORY.md", decline_index)
+    write(decline_mem, "MEMORY-archive.md", decline_archive)
+    write(decline_mem, "example.md", "synthetic\n")
+
+    def decline_focus(*args):
+        return run("memory_focus.py", "--dir", decline_mem, *args)
+
+    def decline_read(session, ago=60, undated=False):
+        first = call("Read", {"file_path": os.path.join(decline_mem, "example.md")}, ago=ago)
+        if undated:
+            event = json.loads(first)
+            del event["timestamp"]
+            first = json.dumps(event) + "\n"
+        write(decline_project, session + ".jsonl", first)
+
+    for session in ("old1", "old2", "old3"):
+        decline_read(session)
+    # Previous state files have only at/since.
+    write(decline_mem, "_memory_focus.json", json.dumps({"example.md": {"at": "archive", "since": ""}}))
+    rc, out = decline_focus("--apply")
+    check("old state still proposes after threshold", rc == 2 and "[Example]" in out, out)
+    initial = read(decline_mem, "_memory_focus.json")
+    rc, out = decline_focus("--decline", "example.md")
+    check("declining without --apply refuses to write", rc == 1
+          and read(decline_mem, "_memory_focus.json") == initial, out)
+    rc, out = decline_focus("--apply", "--decline", "example.md", "--decline", "missing.md")
+    check("unknown declined note refuses to write even with another valid name", rc == 1
+          and read(decline_mem, "_memory_focus.json") == initial, out)
+    rc, out = decline_focus("--apply", "--decline", "example.md")
+    check("explicit decline suppresses the candidate", rc == 0 and "[Example]" not in out, out)
+    check("declining leaves both indexes and note untouched",
+          read(decline_mem, "MEMORY.md") == decline_index.encode()
+          and read(decline_mem, "MEMORY-archive.md") == decline_archive.encode()
+          and read(decline_mem, "example.md") == b"synthetic\n")
+    rc, out = decline_focus("--apply")
+    check("nightly apply remembers a declined note", rc == 0 and "nothing to propose" in out, out)
+
+    # Timestamps ahead of the decline marker are synthetic; do not sleep in tests.
+    for session in ("old1", "old2", "old3"):
+        decline_read(session, ago=-120)
+    decline_read("undated", undated=True)
+    malformed = json.loads(call("Read", {"file_path": os.path.join(decline_mem, "example.md")}))
+    malformed["timestamp"] = "not-a-time"
+    write(decline_project, "malformed.jsonl", json.dumps(malformed) + "\n")
+    for session in ("new1", "new2"):
+        decline_read(session, ago=-120)
+    rc, out = decline_focus("--apply")
+    check("old sessions, unknown timestamps and two new sessions stay below threshold",
+          rc == 0 and "[Example]" not in out, out)
+    decline_read("new3", ago=-120)
+    rc, out = decline_focus("--apply")
+    check("third genuinely new session makes a declined note eligible again",
+          rc == 2 and "3 sessions" in out and "[Example]" in out, out)
+
+    write(copy, "memory_pins.txt", "example.md\n")
+    rc, out = decline_focus("--apply", "--decline", "example.md")
+    check("declining a note cannot suppress the missing-pin alert",
+          rc == 2 and "Pinned, but not in MEMORY.md" in out and "- example.md" in out
+          and "[Example]" not in out, out)
+    os.remove(os.path.join(copy, "memory_pins.txt"))
+    write(decline_mem, "MEMORY.md", decline_index + "- [Example](example.md) — synthetic note\n")
+    rc, out = decline_focus("--apply")
+    moved = json.loads(read(decline_mem, "_memory_focus.json"))["example.md"]
+    check("moving a declined note into the index clears the decline marker",
+          rc == 0 and moved["at"] == "index" and "declined_since" not in moved, out)
+
     # The pointer goes back to the index, then is archived again: old reads no longer count.
     write(mem, "MEMORY.md", INDEX + "- [Deploy](deploy.md) — port and order\n")
     rc, out = focus("--apply")

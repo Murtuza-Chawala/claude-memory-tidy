@@ -21,6 +21,18 @@ Opened often, but marked refuted or superseded, so not proposed: old-deploy.md (
 (Invented notes and sessions, output of a real run, path shortened.) To accept a proposal, move the printed line from
 `MEMORY-archive.md` to `MEMORY.md`. The script never edits either file.
 
+To decline a proposed archived note explicitly, use its exact file name and memory folder:
+
+```sh
+python3 memory_focus.py --dir ~/.claude/projects/-work-shop/memory --apply --decline deploy.md
+```
+
+You may repeat `--decline` for multiple notes. Declining records the time and the fingerprints of
+sessions already counted in `_memory_focus.json`. The note stays in the archive. The same sessions,
+and reads without timestamps, cannot trigger it again; it becomes eligible when enough distinct
+new sessions open it after the decline. Moving the pointer back into the index and later archiving
+it resets the state as before. Missing pins still require restoration independently of this marker.
+
 ## How it works
 
 * "Opened" is a Read of the note, or a shell command that contains its full path. Being the target of
@@ -39,8 +51,8 @@ without a line in `MEMORY.md` is reported, and `memory_fold.py` never moves it. 
 note is not in the folder is ignored.
 
 **In the nightly job.** Set `MEMORY_TIDY_FOCUS=1` and `memory_tidy.sh` runs this first. A candidate or
-a missing pin then calls the model even when the index is small, every night until it is settled. It is
-off by default for that reason.
+a missing pin then calls the model even when the index is small. Recording a declined proposal
+prevents the same sessions from calling the model again. Focus is off by default.
 
 Exit codes: 0 nothing to propose, 2 candidates or missing pins, 1 error. No transcripts in the window
 is an error too, because nothing is known then. So is a folder that is not called `memory`. An unreadable transcript is named and the old hints

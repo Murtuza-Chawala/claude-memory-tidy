@@ -22,13 +22,16 @@ Usage: memory_focus.py [--dir MEMORY_FOLDER] [--days 14] [--min-sessions 3] [--a
   --dir           one memory folder; without it, every folder memory_scope.json says you own
   --all-projects  read the transcripts of all projects, not only this one (worktrees, subfolders)
   --apply         write memory-focus-hints.md (read by the tidy prompt) and _memory_focus.json
+  --decline NOTE  with --dir and --apply, remember a rejected archived note until enough new sessions
 Outputs with --apply: those two generated files, in the memory folder. MEMORY.md and
 MEMORY-archive.md are never edited: this proposes, you or the tidy run move the line.
 _memory_focus.json remembers when a pointer left the index. Only sessions after that moment count,
 so a note you archived today does not bounce back tomorrow because of last week's reads.
+Declining an archived proposal also suppresses the sessions already counted until enough new ones open it.
 Exit: 0 nothing to propose / 2 candidates or missing pins / 1 error, including "no transcripts".
 """
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -147,6 +150,18 @@ def count_use(folder, days, all_projects):
     return use, report, unreadable
 
 
+def dated_second(stamp):
+    """Return a valid UTC-shaped timestamp prefix, or an empty string for unknown time."""
+    if not isinstance(stamp, str) or not re.match(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}", stamp):
+        return ""
+    second = stamp[:19]
+    try:
+        time.strptime(second, "%Y-%m-%dT%H:%M:%S")
+    except ValueError:
+        return ""
+    return second
+
+
 def load_state(folder):
     """{note: {"at": "index" or "archive", "since": UTC time or ""}} from the last --apply."""
     path = os.path.join(folder, STATE)
@@ -154,7 +169,17 @@ def load_state(folder):
         return {}
     try:
         state = json.loads(read_text(path))
-        return {n: {"at": r["at"], "since": r["since"]} for n, r in state.items()}
+        result = {}
+        for n, r in state.items():
+            entry = {"at": r["at"], "since": r["since"]}
+            if "declined_since" in r or "declined_sessions" in r:
+                stamp, sessions = r["declined_since"], r["declined_sessions"]
+                if not dated_second(stamp) or stamp != dated_second(stamp) or not isinstance(sessions, list) or not all(
+                        isinstance(session, str) and re.fullmatch(r"[0-9a-f]{64}", session) for session in sessions):
+                    raise ValueError("invalid decline record")
+                entry.update(declined_since=stamp, declined_sessions=sessions)
+            result[n] = entry
+        return result
     except (ValueError, KeyError, TypeError, AttributeError) as err:
         raise ToolError("cannot read %s: %s. Fix or remove it" % (path, err))
 
@@ -167,6 +192,11 @@ def next_state(old, live, archived):
             was = old.get(n)
             out[n] = was if was and was["at"] == place else {"at": place, "since": now if was else ""}
     return out
+
+
+def session_key(session):
+    """Remember a session without writing its raw project/session identifiers to state."""
+    return hashlib.sha256(json.dumps(session, ensure_ascii=False).encode("utf-8")).hexdigest()
 
 
 def examine(folder, args):
@@ -184,11 +214,24 @@ def examine(folder, args):
             archived.setdefault(name, line.strip())
     state = next_state(load_state(folder), live, archived)
     use, report, unreadable = count_use(folder, args.days, args.all_projects)
+    # Validate every requested name before changing the generated state.
+    declines = getattr(args, "decline", [])
+    for name in declines:
+        if name not in archived or not os.path.isfile(os.path.join(folder, name)):
+            raise ToolError("cannot decline %s: not an existing archived note" % name)
+    for name in declines:
+        state[name]["declined_since"] = utc(time.time())
+        state[name]["declined_sessions"] = sorted(session_key(s) for s in use.get(same(name), {}))
 
     found, closed = [], []
     for name, line in archived.items():
         sessions = [s for s, stamp in use.get(same(name), {}).items()
                     if not stamp or stamp >= state[name]["since"]]
+        if "declined_since" in state[name]:
+            cutoff = state[name]["declined_since"]
+            previous = set(state[name]["declined_sessions"])
+            sessions = [s for s in sessions if dated_second(use[same(name)][s]) > cutoff
+                        and session_key(s) not in previous]
         path = os.path.join(folder, name)
         if len(sessions) < args.min_sessions or not os.path.isfile(path):
             continue        # a dead pointer is the guard's finding, not a candidate
@@ -251,7 +294,11 @@ def main(argv=None):
     ap.add_argument("--min-sessions", type=int, default=3)
     ap.add_argument("--all-projects", action="store_true")
     ap.add_argument("--apply", action="store_true", help="write the two generated files")
+    ap.add_argument("--decline", action="append", default=[], metavar="NOTE",
+                    help="remember a declined archived note (requires --dir and --apply; repeatable)")
     args = ap.parse_args(argv)
+    if args.decline and (not args.dir or not args.apply):
+        ap.error("--decline requires an explicit --dir and --apply")
     if not 0 < args.days <= 3650 or args.min_sessions < 1:
         ap.error("--days must be over 0 and at most 3650, and --min-sessions at least 1")
     try:
