@@ -51,6 +51,7 @@ from memory_common import (ArgParser, ToolError, backup_root, link_targets, load
 from memory_guard import MAX_ENTRY, SOFT_BYTES, SOFT_LINES, first_link
 
 MARKER = "## 🗂 Hubs"
+HUB_NAME_RE = re.compile(r"hub-[\w.-]+\.md\Z")
 
 
 class TextFile:
@@ -167,6 +168,8 @@ def fold_by_map(index, map_path, dry):
         mapping = json.load(f)
     slug_to_hub = {}
     for hub, spec in mapping["hubs"].items():
+        if not HUB_NAME_RE.match(hub):
+            raise ToolError("--map hub %r must look like hub-NAME.md, or no other tool will count it" % hub)
         for s in spec["slugs"]:
             slug_to_hub[s if s.endswith(".md") else s + ".md"] = hub
 
@@ -265,7 +268,7 @@ def fold_to_budget(index, args):
     folder, lines = os.path.dirname(index.path), index.lines
     today = datetime.date.today().isoformat()
     name = args.hub or "hub-folded-%s.md" % today[:7]
-    if not re.match(r"hub-[\w.-]+\.md\Z", name):
+    if not HUB_NAME_RE.match(name):
         raise ToolError("--hub must look like hub-NAME.md, or no other tool will count it")
 
     def fits(text):

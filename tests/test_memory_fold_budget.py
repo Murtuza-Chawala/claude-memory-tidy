@@ -208,6 +208,22 @@ with tempfile.TemporaryDirectory(prefix="mfold-") as tmp:
     run("memory_fold.py", "--index", index, "--map", mapping, **env)
     check("folding into an existing hub adds no duplicate hub line",
           read(index).count(b"(hub-t.md)") == 1 and b"(n0.md)" in read(mem, "hub-t.md"), read(index))
+    # A mapping cannot create a shelf that the other tools will not count.
+    for invalid in ("topics.md", "hub-.md", "hub-topic.txt", "sub/hub-topic.md"):
+        for preview in (False, True):
+            reset()
+            before = {name: read(mem, name) for name in os.listdir(mem)}
+            # Include a valid hub first to require an all-or-nothing refusal.
+            spec = {"hubs": {
+                "hub-valid.md": {"title": "Valid", "hook": "valid", "slugs": ["n0"]},
+                invalid: {"title": "Invalid", "hook": "bad", "slugs": ["n3"]}}}
+            write(tmp, "map.json", json.dumps(spec))
+            rc, out = run("memory_fold.py", "--index", index, "--map", mapping,
+                          *(["--dry-run"] if preview else []), **env)
+            after = {name: read(mem, name) for name in os.listdir(mem)}
+            check("mapping refuses %r (%s) before writing" % (invalid, "preview" if preview else "write"),
+                  rc == 1 and "hub-NAME.md" in out and invalid in out and before == after, out)
+
     write(tmp, "map.json", "{}")
     rc, out = run("memory_fold.py", "--index", index, "--map", mapping, **env)
     check("a bad mapping is one readable line", rc == 1 and "FAILED" in out and "Traceback" not in out, out)
