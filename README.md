@@ -133,6 +133,11 @@ With `--map ... --dry-run`, the fold warns if the proposed index grows beyond 20
 bytes. Each limit is checked separately: reducing an oversized index does not warn for the
 measure that shrank. The advisory shows counts, not note text, and does not block the fold.
 
+Shelf writers (fold, orphan cover, harvest, conflict heal and an explicit shelf restore or stamp)
+share the local `MEMORY.md` lock for that folder. A concurrent write refuses with a retry message;
+previews do not acquire the lock. This does not lock an editor or another machine. The empty lock
+file stays in the local backup directory rather than in the synced memory folder.
+
 The split is deliberate: **mechanical work goes to scripts, judgement goes to the model.** Covering 112 orphans is transcription — [scripts/memory_orphan_cover.py](scripts/memory_orphan_cover.py) copies what each note already says about itself. Deciding
 what deserves always-loaded budget is judgement. Sending the first job to an LLM burns tokens and
 invents hooks that drift from the notes.
