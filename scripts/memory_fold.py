@@ -161,6 +161,27 @@ def refuse(problems):
     return 1
 
 
+# Claude Code startup limits, independent of the guard's configurable tidy budgets.
+STARTUP_LINES, STARTUP_BYTES = 200, 25000
+
+
+def report_startup_growth(index, new_index):
+    def line_count(text):
+        # Count physical lines, including trailing blank ones, not Unicode separators in notes.
+        return text.count("\n") + bool(text and not text.endswith("\n"))
+
+    exceeded = []
+    for before, after, limit, unit in (
+        (line_count(index.text), line_count(new_index), STARTUP_LINES, "lines"),
+        (len(index.raw), len(index.encode(new_index)), STARTUP_BYTES, "UTF-8 bytes"),
+    ):
+        if after > limit and after > before:
+            exceeded.append("%d %s (limit: %d)" % (after, unit, limit))
+    if exceeded:
+        print("advisory: MEMORY.md would grow to %s. Later entries may not load at session start."
+              % "; ".join(exceeded))
+
+
 def fold_by_map(index, map_path, dry):
     """Move the entries a mapping file names. -> exit code."""
     folder = os.path.dirname(index.path)
@@ -238,6 +259,7 @@ def fold_by_map(index, map_path, dry):
         return refuse(problems)
     print("index: %d -> %d lines" % (len(lines), len(out)))
     if dry:
+        report_startup_growth(index, new_index)
         print("dry-run: nothing written")
         return 0
     if hubs:
