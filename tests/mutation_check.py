@@ -74,6 +74,8 @@ MUTATIONS = [
     ("test_memory_focus.py", "memory_focus.py",
      'if head.startswith("---") and CLOSED_RE.search(head):', "if False:",
      "a superseded note is proposed"),
+    ("test_memory_focus.py", "memory_focus.py", 'if "declined_since" in state[name]:', "if False:",
+     "declined proposals immediately bounce back"),
     ("test_memory_focus.py", "memory_tidy.sh", 'FOCUS="${MEMORY_TIDY_FOCUS:-0}"', "FOCUS=1",
      "the detector runs without being asked"),
     ("test_memory_author_stamp.py", "memory_author_stamp.py",

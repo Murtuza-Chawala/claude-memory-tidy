@@ -40,7 +40,11 @@ archived topics that are HOT again — and (b) 🔴 PINNED-BUT-MISSING — stand
   absent. Non-negotiable. If the topic file itself is missing, say so LOUDLY in the report.
 - ⬆️ PROMOTE candidate -> CONFIRM it is genuinely relevant to current work (do NOT promote a clearly-DONE
   one-off just because a word matched — the detector proposes, you judge). If relevant, MOVE its pointer
-  line from MEMORY-archive.md back into MEMORY.md.
+  line from MEMORY-archive.md back into MEMORY.md. If you explicitly decline a candidate, and the
+  focus command is enabled, use it with `--dir "<that index dir>" --apply --decline "<note.md>"`
+  (exact archived file name, one flag per declined note). This records the decision without changing
+  either index or the note. Exit 2 can mean other proposals or pins remain; exit 1 is an error. Do not
+  mark pinned notes or candidates you have not decided on as declined.
 - HYSTERESIS: the detector already excluded anything moved within the last 3 days — don't re-move those.
 - PINS: never demote a slug listed in the pin file, whatever its activity.
 - If a promote would push the index over caps, demote a clearly-DONE/superseded LIVE pointer to make room
