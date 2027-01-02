@@ -24,10 +24,10 @@ Backups: the folder printed at the end (env MEMORY_TIDY_BACKUP changes it).
 Exit: 0 nothing left to do / 2 something is waiting (a preview with work, or NEEDS YOU) / 1 error.
 """
 import argparse
+import contextlib
 import os
 import re
 import shutil
-import contextlib
 import sys
 import time
 
